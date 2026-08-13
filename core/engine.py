@@ -1,0 +1,44 @@
+from scrapers.web_search import WebSearchScraper
+from core.scorer import VisibilityScorer
+
+class OSINTEngine:
+    def __init__(self, target_name: str):
+        self.target_name = target_name
+        self.web_scraper = WebSearchScraper(target_name)
+
+    def run_investigation(self, mode: str = "strict", sub_mode: str = "social") -> dict:
+        """
+        mode: "strict" (Hedef OSINT) | "smart" (Detaylı OSINT)
+        sub_mode: sadece mode="smart" için kullanılır -> "social" | "news"
+        """
+        mode_labels = {"strict": "Tam Eşleşme", "smart": "Akıllı Keşif"}
+        sub_mode_labels = {"social": "Sosyal Medya", "news": "Haber Siteleri"}
+        mode_name = mode_labels.get(mode, mode)
+
+        if mode == "smart":
+            full_label = f"{mode_name} - {sub_mode_labels.get(sub_mode, sub_mode)}"
+        else:
+            full_label = mode_name
+
+        print(f"[*] '{self.target_name.upper()}' için [{full_label}] taraması başlatıldı...\n")
+
+        # Seçilen moda göre arama yap
+        if mode == "strict":
+            web_results = self.web_scraper.search_strict(max_results=15)
+        else:
+            web_results = self.web_scraper.search_smart(sub_mode=sub_mode, max_results=20)
+
+        # Skorları topla
+        all_scores = [res.score for res in web_results]
+        total_visibility_score = VisibilityScorer.calculate_total_score(all_scores)
+
+        # Raporu oluştur
+        report = {
+            "target": self.target_name,
+            "mode": full_label,
+            "visibility_score": total_visibility_score,
+            "total_records_found": len(web_results),
+            "results": web_results
+        }
+
+        return report
