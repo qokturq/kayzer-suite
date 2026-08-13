@@ -46,7 +46,7 @@ sonuçları kaynak türüne göre sınıflandırır ve raporlar.
 
 ```bash
 # Repoyu klonlayın
-git clone https://github.com/<kullanici-adiniz>/kayzer-suite.git
+git clone https://github.com/qokturq/kayzer-suite.git
 cd kayzer-suite
 
 # Bağımlılıkları yükleyin
