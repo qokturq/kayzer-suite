@@ -9,7 +9,6 @@ dist/
 *.egg-info/
 .eggs/
 
-# Sanal ortamlar
 venv/
 .venv/
 env/
@@ -21,13 +20,12 @@ ENV/
 *.swp
 *.swo
 
-# İşletim sistemi
+
 .DS_Store
 Thumbs.db
 
-# Proje çıktıları (export edilen raporlar repoya girmesin)
+
 /reports/
 kayzer_*.json
 
-# Log dosyaları
 *.log
