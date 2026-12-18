@@ -3,6 +3,7 @@ import time
 import os
 from core.engine import OSINTEngine
 from core.exporter import export_report_json
+from core.textutil import validate_target
 
 # Terminal Renk Kodları (ANSI)
 COLOR_RESET = "\033[0m"
@@ -145,8 +146,10 @@ def main():
             hedef = input(f"{COLOR_YELLOW}[?] Aratılacak Hedef Kişi (Ad Soyad): {COLOR_RESET}").strip()
             print(f"{COLOR_GRAY}----------------------------------------{COLOR_RESET}")
 
-            if not hedef:
-                print(f"\n{COLOR_RED}[-] Hata: Hedef isim boş bırakılamaz!{COLOR_RESET}")
+            try:
+                hedef = validate_target(hedef)
+            except ValueError as e:
+                print(f"\n{COLOR_RED}[-] Hata: {e}{COLOR_RESET}")
                 time.sleep(1.5)
                 continue
 

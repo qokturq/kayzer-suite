@@ -1,6 +1,38 @@
 from ddgs import DDGS
 from dataclasses import dataclass
-from typing import List
+from typing import Iterable, List, Optional
+from urllib.parse import urlsplit
+
+from core.textutil import (
+    canonical_url, contains_words, host_matches, strip_control, tokenize,
+)
+
+# Akıllı Keşif alt modları için site filtreleri
+SOCIAL_DOMAINS = [
+    "linkedin.com", "instagram.com", "github.com", "twitter.com", "x.com"
+]
+
+NEWS_DOMAINS = [
+    "hurriyet.com.tr", "milliyet.com.tr", "sabah.com.tr", "sozcu.com.tr",
+    "cnnturk.com", "ntv.com.tr", "haberturk.com", "cumhuriyet.com.tr",
+    "birgun.net", "aa.com.tr", "trthaber.com", "t24.com.tr"
+]
+
+# Profil olmayan, platforma ait ilk yol parçaları
+_RESERVED_SEGMENTS = {
+    "", "explore", "search", "hashtag", "i", "intent", "share", "home",
+    "p", "reel", "reels", "tv", "stories", "accounts", "about", "login",
+    "signup", "settings", "topics", "trending", "marketplace", "features",
+    "pricing", "orgs", "sponsors", "collections", "events", "jobs",
+    "pulse", "feed", "company", "school", "posts", "learning", "news",
+    "notifications", "messages", "directory", "legal", "privacy", "tos",
+}
+
+# Eşleşme biçimi çarpanları: tam ifade > yalnızca kelimeler
+MATCH_PHRASE = "tam_ifade"
+MATCH_WORDS = "kelimeler"
+_MATCH_MULTIPLIER = {MATCH_PHRASE: 1.0, MATCH_WORDS: 0.7}
+
 
 @dataclass
 class WebResult:
@@ -9,6 +41,42 @@ class WebResult:
     snippet: str
     source_type: str
     score: float
+    match_type: str = MATCH_WORDS
+
+
+def classify_url(url: str, title: str = "") -> tuple:
+    """(kaynak_türü, ağırlık) döndürür. Alan adı TAM host eşleşmesiyle,
+    profil olup olmadığı yol kalıbıyla belirlenir."""
+    try:
+        parts = urlsplit(url or "")
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return "Web Sitesi", 0.15
+    segments = [s for s in parts.path.split("/") if s]
+    first = segments[0].lower() if segments else ""
+
+    def single_profile() -> bool:
+        return len(segments) == 1 and first not in _RESERVED_SEGMENTS
+
+    if host_matches(host, "linkedin.com"):
+        if first in ("in", "pub") and len(segments) >= 2:
+            return "LinkedIn Profili", 0.40
+        return "LinkedIn İçeriği", 0.15
+    if host_matches(host, "github.com"):
+        if single_profile():
+            return "GitHub Hesabı", 0.35
+        return "GitHub İçeriği", 0.15
+    for d in ("instagram.com", "twitter.com", "x.com"):
+        if host_matches(host, d):
+            if single_profile():
+                return "Sosyal Medya", 0.25
+            return "Sosyal Medya İçeriği", 0.10
+    if parts.path.lower().endswith(".pdf"):
+        return "PDF Belgesi", 0.45
+    if any(host_matches(host, d) for d in NEWS_DOMAINS):
+        return "Haber Sitesi", 0.35
+    return "Web Sitesi", 0.15
+
 
 class WebSearchScraper:
     def __init__(self, target_name: str):
@@ -31,93 +99,73 @@ class WebSearchScraper:
           - "social" : sosyal medya / platform siteleri (LinkedIn, Instagram, GitHub, X/Twitter)
           - "news"   : haber siteleri
         """
-        if sub_mode == "news":
-            site_filter = " OR ".join(f"site:{d}" for d in NEWS_DOMAINS)
-        else:
-            site_filter = " OR ".join(f"site:{d}" for d in SOCIAL_DOMAINS)
-
+        domains = NEWS_DOMAINS if sub_mode == "news" else SOCIAL_DOMAINS
+        site_filter = " OR ".join(f"site:{d}" for d in domains)
         query = f'"{self.target_name}" ({site_filter})'
 
         results = []
         try:
             with DDGS() as ddgs:
                 search_results = ddgs.text(query, max_results=max_results)
-                results = self._process_results(search_results)
+                results = self._process_results(search_results, allowed_domains=domains)
         except Exception as e:
             print(f"[-] Smart arama sırasında hata: {e}")
         return results
 
-    def _process_results(self, search_results) -> List[WebResult]:
-        processed = []
+    def _process_results(self, search_results,
+                         allowed_domains: Optional[Iterable[str]] = None) -> List[WebResult]:
+        processed: List[WebResult] = []
         if not search_results:
             return processed
 
-        def normalize_text(text: str) -> str:
-            if not text:
-                return ""
-            return (text.lower()
-                    .replace('İ', 'i').replace('ı', 'i')
-                    .replace('Ğ', 'g').replace('ğ', 'g')
-                    .replace('Ü', 'u').replace('ü', 'u')
-                    .replace('Ş', 's').replace('ş', 's')
-                    .replace('Ö', 'o').replace('ö', 'o')
-                    .replace('Ç', 'c').replace('ç', 'c'))
-
-        target_words = normalize_text(self.target_name).split()
+        target_words = tokenize(self.target_name)
+        phrase = " ".join(target_words)
+        if not target_words:
+            return processed
+        allowed = list(allowed_domains) if allowed_domains else None
+        seen = set()
 
         for r in search_results:
-            # ddgs kütüphanesinin döndürdüğü olası anahtar isimlerini güvenli bir şekilde çekiyoruz
-            url = r.get("href") or r.get("url") or ""
-            title = r.get("title") or ""
-            snippet = r.get("body") or r.get("snippet") or ""
+            if not isinstance(r, dict):
+                continue
+            url = str(r.get("href") or r.get("url") or "").strip()
+            title = strip_control(r.get("title") or "")
+            snippet = strip_control(r.get("body") or r.get("snippet") or "")
+            if not url:
+                continue
 
-            combined_text = normalize_text(f"{title} {snippet}")
-            normalized_url = normalize_text(url)
+            try:
+                parts = urlsplit(url)
+            except ValueError:
+                continue
+            host = (parts.hostname or "").lower()
+            if parts.scheme not in ("http", "https") or not host:
+                continue
+            if allowed and not any(host_matches(host, d) for d in allowed):
+                continue
 
-            # Eğer hedef ismin kelimelerinden HERHANGİ BİRİ (ad veya soyad)
-            # ne metinde ne de URL'de geçmiyorsa o zaman atla.
-            if target_words:
-                match_found = any(word in combined_text or word in normalized_url for word in target_words)
-                if not match_found:
-                    continue
+            key = canonical_url(url)
+            if key in seen:
+                continue
 
-            source_type = "Web Sitesi"
-            weight = 0.15
+            # Tüm hedef kelimeler (tam kelime) başlık+özet+URL host/yol içinde geçmeli.
+            # Sorgu parametreleri eşleşmeye dahil edilmez.
+            url_text = f"{host} {parts.path}"
+            combined = f"{title} {snippet} {url_text}"
+            if not contains_words(combined, target_words):
+                continue
 
-            url_lower = url.lower()
-            if "linkedin.com" in url_lower:
-                source_type = "LinkedIn Profili"
-                weight = 0.40
-            elif "github.com" in url_lower:
-                source_type = "GitHub Hesabı"
-                weight = 0.35
-            elif "instagram.com" in url_lower or "twitter.com" in url_lower or "x.com" in url_lower:
-                source_type = "Sosyal Medya"
-                weight = 0.25
-            elif any(d in url_lower for d in NEWS_DOMAINS):
-                source_type = "Haber Sitesi"
-                weight = 0.35
-            elif ".pdf" in url_lower or ".pdf" in title.lower():
-                source_type = "PDF Belgesi"
-                weight = 0.45
+            text_only = " ".join(tokenize(f"{title} {snippet} {parts.path}"))
+            match_type = MATCH_PHRASE if f" {phrase} " in f" {text_only} " else MATCH_WORDS
 
+            source_type, weight = classify_url(url, title)
+            seen.add(key)
             processed.append(WebResult(
                 title=title,
                 url=url,
                 snippet=snippet,
                 source_type=source_type,
-                score=weight
+                score=round(weight * _MATCH_MULTIPLIER[match_type], 4),
+                match_type=match_type,
             ))
         return processed
-
-
-# Akıllı Keşif alt modları için site filtreleri
-SOCIAL_DOMAINS = [
-    "linkedin.com", "instagram.com", "github.com", "twitter.com", "x.com"
-]
-
-NEWS_DOMAINS = [
-    "hurriyet.com.tr", "milliyet.com.tr", "sabah.com.tr", "sozcu.com.tr",
-    "cnnturk.com", "ntv.com.tr", "haberturk.com", "cumhuriyet.com.tr",
-    "birgun.net", "aa.com.tr", "trthaber.com", "t24.com.tr"
-]
