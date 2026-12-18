@@ -1,9 +1,10 @@
 from scrapers.web_search import WebSearchScraper
 from core.scorer import VisibilityScorer
+from core.textutil import validate_target, tr_upper
 
 class OSINTEngine:
     def __init__(self, target_name: str):
-        self.target_name = target_name
+        self.target_name = validate_target(target_name)
         self.web_scraper = WebSearchScraper(target_name)
 
     def run_investigation(self, mode: str = "strict", sub_mode: str = "social") -> dict:
@@ -11,6 +12,11 @@ class OSINTEngine:
         mode: "strict" (Hedef OSINT) | "smart" (Detaylı OSINT)
         sub_mode: sadece mode="smart" için kullanılır -> "social" | "news"
         """
+        if mode not in ("strict", "smart"):
+            raise ValueError(f"Geçersiz mod: {mode!r} (strict | smart)")
+        if mode == "smart" and sub_mode not in ("social", "news"):
+            raise ValueError(f"Geçersiz alt mod: {sub_mode!r} (social | news)")
+
         mode_labels = {"strict": "Tam Eşleşme", "smart": "Akıllı Keşif"}
         sub_mode_labels = {"social": "Sosyal Medya", "news": "Haber Siteleri"}
         mode_name = mode_labels.get(mode, mode)
@@ -20,7 +26,7 @@ class OSINTEngine:
         else:
             full_label = mode_name
 
-        print(f"[*] '{self.target_name.upper()}' için [{full_label}] taraması başlatıldı...\n")
+        print(f"[*] '{tr_upper(self.target_name)}' için [{full_label}] taraması başlatıldı...\n")
 
         # Seçilen moda göre arama yap
         if mode == "strict":
@@ -29,14 +35,18 @@ class OSINTEngine:
             web_results = self.web_scraper.search_smart(sub_mode=sub_mode, max_results=20)
 
         # Skorları topla
-        all_scores = [res.score for res in web_results]
-        total_visibility_score = VisibilityScorer.calculate_total_score(all_scores)
+        total_visibility_score = VisibilityScorer.calculate_total_score(
+            [res.score for res in web_results],
+            [res.source_type for res in web_results],
+        )
 
         # Raporu oluştur
         report = {
             "target": self.target_name,
             "mode": full_label,
             "visibility_score": total_visibility_score,
+            "status": self.web_scraper.status,
+            "errors": list(self.web_scraper.errors),
             "total_records_found": len(web_results),
             "results": web_results
         }

@@ -1,21 +1,48 @@
 import sys
 import time
 import os
+from core import __version__
 from core.engine import OSINTEngine
 from core.exporter import export_report_json
+from core.textutil import validate_target, tr_upper, strip_control
 
-# Terminal Renk Kodları (ANSI)
-COLOR_RESET = "\033[0m"
-COLOR_BOLD = "\033[1m"
-COLOR_GREEN = "\033[92m"
-COLOR_YELLOW = "\033[93m"
-COLOR_RED = "\033[91m"
-COLOR_GRAY = "\033[90m"
-COLOR_PURPLE = "\033[35m"
-COLOR_CYAN = "\033[96m"
+def _setup_console():
+    """Konsolu UTF-8'e zorlar (Windows cp1252/cp857 çökmelerini önler) ve
+    ANSI desteğini denetler. Renk desteği varsa True döner."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+    if os.environ.get("NO_COLOR") or not sys.stdout.isatty():
+        return False
+    if os.name == "nt":
+        os.system("")  # Windows 10+ konsolunda ANSI/VT modunu açar
+        return bool(os.environ.get("WT_SESSION") or os.environ.get("ANSICON")
+                    or sys.getwindowsversion().major >= 10)  # type: ignore[attr-defined]
+    return os.environ.get("TERM", "") != "dumb"
+
+
+_COLOR = _setup_console()
+
+
+def _c(code: str) -> str:
+    return code if _COLOR else ""
+
+
+# Terminal Renk Kodları (ANSI) - destek yoksa boş
+COLOR_RESET = _c("\033[0m")
+COLOR_BOLD = _c("\033[1m")
+COLOR_GREEN = _c("\033[92m")
+COLOR_YELLOW = _c("\033[93m")
+COLOR_RED = _c("\033[91m")
+COLOR_GRAY = _c("\033[90m")
+COLOR_PURPLE = _c("\033[35m")
+COLOR_CYAN = _c("\033[96m")
 
 def clear_screen():
-    os.system('cls' if os.name == 'nt' else 'clear')
+    if sys.stdout.isatty():
+        os.system('cls' if os.name == 'nt' else 'clear')
 
 def print_banner():
     clear_screen()
@@ -33,35 +60,15 @@ def print_banner():
 ▀▀▀   ▀▀▀ ▀▀▀  ▀▀ ▀▀▀▀▀▀▀    ▀▀▀▀▀▀    ▀        ▀▌  █▀
                                                           
                                                            
-             S U I T E  v1.2 {COLOR_GRAY}(OSINT Framework){COLOR_RESET}
+             S U I T E  v{__version__} {COLOR_GRAY}(OSINT Framework){COLOR_RESET}
 {COLOR_GRAY}------------------------------------------------------------{COLOR_RESET}"""
     print(banner)
 
 def show_loading_status(target_name: str, mode: str):
-    """Profesyonel tarama ve yükleme adımları simülasyonu"""
-    steps = [
-        "Açık kaynak ağ istihbarat modülleri yükleniyor...",
-        "Arama motorları (DuckDuckGo / Bing / Yandex) hazırlanıyor...",
-        "Dork matrisleri oluşturuluyor...",
-        f"'{target_name}' için dijital ayak izi taranıyor...",
-        "Çapraz doğrulama ve skorlama motoru çalıştırılıyor...",
-        "Sonuçlar analiz ediliyor ve rapor derleniyor..."
-    ]
-
-    print(f"\n{COLOR_YELLOW}[*] Başlatılıyor: {mode.upper()} OSINT Modülü{COLOR_RESET}\n")
-
-    for i, step in enumerate(steps, 1):
-        sys.stdout.write(f"\r{COLOR_RED}[+] ({i}/{len(steps)}) {step}{COLOR_RESET}")
-        sys.stdout.flush()
-
-        for spinner in ["|", "/", "-", "\\"]:
-            sys.stdout.write(f" {COLOR_BOLD}{spinner}{COLOR_RESET}")
-            sys.stdout.flush()
-            time.sleep(0.12)
-            sys.stdout.write("\b")
-
-        print(f" {COLOR_GREEN}[200 OK]{COLOR_RESET}")
-    print()
+    """Gerçek durum bilgisi: yalnızca yapılacak işlemi bildirir (sahte ilerleme yok)."""
+    print(f"\n{COLOR_YELLOW}[*] Başlatılıyor: {tr_upper(mode)} OSINT Modülü{COLOR_RESET}")
+    print(f"{COLOR_RED}[+] DuckDuckGo sorgulanıyor: '{target_name}' "
+          f"(hata olursa otomatik yeniden denenir)...{COLOR_RESET}\n")
 
 def show_menu():
     print(f"\n{COLOR_BOLD}[ ANA MENÜ ]{COLOR_RESET}")
@@ -90,21 +97,32 @@ def get_smart_sub_mode() -> str:
 
 def print_report(rapor: dict):
     print(f"\n{COLOR_GREEN}{'=' * 60}{COLOR_RESET}")
-    print(f"{COLOR_BOLD} KAYZER SUITE ANALİZ RAPORU [{rapor['mode'].upper()}]{COLOR_RESET}")
-    print(f" Hedef: {COLOR_RED}{rapor['target'].upper()}{COLOR_RESET}")
+    print(f"{COLOR_BOLD} KAYZER SUITE ANALİZ RAPORU [{tr_upper(rapor['mode'])}]{COLOR_RESET}")
+    print(f" Hedef: {COLOR_RED}{tr_upper(rapor['target'])}{COLOR_RESET}")
     print(f"{COLOR_GREEN}{'=' * 60}{COLOR_RESET}")
     print(f" Dijital Ayak İzi Skoru : {COLOR_YELLOW}{rapor['visibility_score']}{COLOR_RESET}")
     print(f" Bulunan Toplam Kayıt   : {COLOR_YELLOW}{rapor['total_records_found']}{COLOR_RESET}")
     print(f"{COLOR_GRAY}{'-' * 60}{COLOR_RESET}")
 
+    if rapor.get("status") == "error":
+        print(f"\n{COLOR_RED}[!] ARAMA BAŞARISIZ: Sonuç alınamadı. Bu, 'kayıt yok' anlamına GELMEZ.{COLOR_RESET}")
+        for err in rapor.get("errors", []):
+            print(f"    {COLOR_GRAY}- {err}{COLOR_RESET}")
+        print(f"    {COLOR_GRAY}Ağ/proxy bağlantınızı kontrol edip tekrar deneyin "
+              f"(rate-limit için birkaç dakika bekleyin).{COLOR_RESET}")
+    elif rapor.get("errors"):
+        print(f"\n{COLOR_YELLOW}[!] Geçici hatalar yaşandı ama yeniden denemeyle sonuç alındı:{COLOR_RESET}")
+        for err in rapor["errors"]:
+            print(f"    {COLOR_GRAY}- {err}{COLOR_RESET}")
+
     if rapor["results"]:
         print(f"\n{COLOR_GREEN}[+] Tespit Edilen İzler ve Kaynaklar:{COLOR_RESET}\n")
         for idx, res in enumerate(rapor["results"], 1):
-            print(f"  {COLOR_RED}{idx}. [{res.source_type}]{COLOR_RESET} {COLOR_BOLD}{res.title}{COLOR_RESET}")
-            print(f"     {COLOR_GRAY}URL:{COLOR_RESET} {res.url}")
-            print(f"     {COLOR_GRAY}Özet:{COLOR_RESET} {res.snippet}")
+            print(f"  {COLOR_RED}{idx}. [{res.source_type}]{COLOR_RESET} {COLOR_BOLD}{strip_control(res.title)}{COLOR_RESET}")
+            print(f"     {COLOR_GRAY}URL:{COLOR_RESET} {strip_control(res.url)}")
+            print(f"     {COLOR_GRAY}Özet:{COLOR_RESET} {strip_control(res.snippet)}")
             print(f"     {COLOR_GRAY}Katkı Skoru:{COLOR_RESET} {COLOR_YELLOW}{res.score}{COLOR_RESET}\n")
-    else:
+    elif rapor.get("status") != "error":
         print(f"\n{COLOR_RED}[-] Aranan kriterlere uygun herhangi bir kayıt bulunamadı.{COLOR_RESET}")
 
 def handle_post_report_actions(rapor: dict):
@@ -112,7 +130,7 @@ def handle_post_report_actions(rapor: dict):
     while True:
         print(f"\n{COLOR_GRAY}------------------------------------------------------------{COLOR_RESET}")
         print(f" {COLOR_CYAN}1.{COLOR_RESET} Ana menüye dön")
-        print(f" {COLOR_CYAN}9.{COLOR_RESET} Sonuçları JSON olarak dışa aktar {COLOR_GRAY}(Masaüstü){COLOR_RESET}")
+        print(f" {COLOR_CYAN}9.{COLOR_RESET} Sonuçları JSON olarak dışa aktar {COLOR_GRAY}(reports/ klasörü){COLOR_RESET}")
         secim = input(f"\n{COLOR_BOLD}Seçiminiz (1 / 9): {COLOR_RESET}").strip()
 
         if secim == "1":
@@ -129,6 +147,14 @@ def handle_post_report_actions(rapor: dict):
             print(f"\n{COLOR_RED}[-] Geçersiz seçim! Lütfen 1 veya 9 girin.{COLOR_RESET}")
 
 def main():
+    try:
+        _main_loop()
+    except (KeyboardInterrupt, EOFError):
+        print(f"\n\n{COLOR_RED}[*] Çıkış yapılıyor...{COLOR_RESET}\n")
+        sys.exit(0)
+
+
+def _main_loop():
     while True:
         print_banner()
         show_menu()
@@ -145,8 +171,10 @@ def main():
             hedef = input(f"{COLOR_YELLOW}[?] Aratılacak Hedef Kişi (Ad Soyad): {COLOR_RESET}").strip()
             print(f"{COLOR_GRAY}----------------------------------------{COLOR_RESET}")
 
-            if not hedef:
-                print(f"\n{COLOR_RED}[-] Hata: Hedef isim boş bırakılamaz!{COLOR_RESET}")
+            try:
+                hedef = validate_target(hedef)
+            except ValueError as e:
+                print(f"\n{COLOR_RED}[-] Hata: {e}{COLOR_RESET}")
                 time.sleep(1.5)
                 continue
 
@@ -154,8 +182,13 @@ def main():
 
             show_loading_status(hedef, mode_label)
 
-            engine = OSINTEngine(hedef)
-            rapor = engine.run_investigation(mode=mode, sub_mode=sub_mode)
+            try:
+                engine = OSINTEngine(hedef)
+                rapor = engine.run_investigation(mode=mode, sub_mode=sub_mode)
+            except Exception as e:  # noqa: BLE001 - ana döngü çökmesin
+                print(f"\n{COLOR_RED}[-] Tarama sırasında beklenmeyen hata: {e}{COLOR_RESET}")
+                time.sleep(1.5)
+                continue
 
             print_report(rapor)
             handle_post_report_actions(rapor)

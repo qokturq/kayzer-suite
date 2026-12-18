@@ -1,0 +1,58 @@
+name: Release
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            asset: KayzerSuite-windows-x64.exe
+          - os: ubuntu-22.04   # eski glibc: daha geniş Linux uyumluluğu
+            asset: KayzerSuite-linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Bağımlılıkları kur
+        run: pip install -r requirements-dev.txt
+      - name: Testler
+        run: python -m pytest -q
+      - name: Derle (PyInstaller)
+        run: python build.py
+      - name: Duman testi (çalıştırılabilir dosya açılıp çıkabiliyor mu)
+        shell: bash
+        run: echo 4 | ./dist/${{ matrix.asset }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Release oluştur ve ikilileri yükle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x assets/KayzerSuite-linux-x64
+          (cd assets && sha256sum KayzerSuite-* > SHA256SUMS.txt)
+          gh release create "${GITHUB_REF_NAME}" assets/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Kayzer Suite ${GITHUB_REF_NAME}" \
+            --generate-notes
