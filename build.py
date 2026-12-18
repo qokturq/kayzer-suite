@@ -14,6 +14,13 @@ from pathlib import Path
 
 import PyInstaller.__main__
 
+# Windows'ta varsayılan konsol kodlaması (cp1252) Türkçe karakterlerde çöker.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
+
 ROOT = Path(__file__).resolve().parent
 
 
@@ -56,7 +63,7 @@ def main() -> None:
         "--specpath", str(ROOT / "build"),
     ])
     out = ROOT / "dist" / (name + (".exe" if sys.platform.startswith("win") else ""))
-    print(f"\n[+] Derleme tamamlandı: {out}")
+    print(f"\n[+] Derleme tamamlandi: {out}")
 
 
 if __name__ == "__main__":
