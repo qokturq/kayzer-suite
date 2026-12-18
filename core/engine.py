@@ -1,6 +1,6 @@
 from scrapers.web_search import WebSearchScraper
 from core.scorer import VisibilityScorer
-from core.textutil import validate_target
+from core.textutil import validate_target, tr_upper
 
 class OSINTEngine:
     def __init__(self, target_name: str):
@@ -26,7 +26,7 @@ class OSINTEngine:
         else:
             full_label = mode_name
 
-        print(f"[*] '{self.target_name.upper()}' için [{full_label}] taraması başlatıldı...\n")
+        print(f"[*] '{tr_upper(self.target_name)}' için [{full_label}] taraması başlatıldı...\n")
 
         # Seçilen moda göre arama yap
         if mode == "strict":
