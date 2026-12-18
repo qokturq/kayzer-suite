@@ -1,4 +1,14 @@
+import os
+import time
 from ddgs import DDGS
+try:  # istisna sınıfları ddgs sürümüne göre değişebilir
+    from ddgs.exceptions import RatelimitException, TimeoutException
+except ImportError:  # pragma: no cover
+    class RatelimitException(Exception):
+        pass
+
+    class TimeoutException(Exception):
+        pass
 from dataclasses import dataclass
 from typing import Iterable, List, Optional
 from urllib.parse import urlsplit
@@ -78,20 +88,44 @@ def classify_url(url: str, title: str = "") -> tuple:
     return "Web Sitesi", 0.15
 
 
+STATUS_OK = "ok"
+STATUS_EMPTY = "empty"
+STATUS_ERROR = "error"
+
+DEFAULT_REGION = "tr-tr"
+DEFAULT_TIMEOUT = 15
+DEFAULT_RETRIES = 3
+BACKOFF_BASE = 2.0  # saniye: 2, 4, ...
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
 class WebSearchScraper:
-    def __init__(self, target_name: str):
+    """DuckDuckGo (ddgs) tabanlı arama. Hatalar yutulmaz: `status` ve
+    `errors` alanlarında saklanır, rapora yansıtılır."""
+
+    def __init__(self, target_name: str, retries: Optional[int] = None,
+                 timeout: Optional[int] = None, region: Optional[str] = None):
         self.target_name = target_name
+        self.retries = max(1, retries if retries is not None
+                           else _env_int("KAYZER_RETRIES", DEFAULT_RETRIES))
+        self.timeout = timeout if timeout is not None \
+            else _env_int("KAYZER_TIMEOUT", DEFAULT_TIMEOUT)
+        self.region = region or os.environ.get("KAYZER_REGION", DEFAULT_REGION)
+        self.status = STATUS_OK
+        self.errors: List[str] = []
 
     def search_strict(self, max_results: int = 15) -> List[WebResult]:
-        results = []
-        query = f'"{self.target_name}"'
-        try:
-            with DDGS() as ddgs:
-                search_results = ddgs.text(query, max_results=max_results)
-                results = self._process_results(search_results)
-        except Exception as e:
-            print(f"[-] Strict arama sırasında hata: {e}")
-        return results
+        return self._search(f'"{self.target_name}"', max_results)
 
     def search_smart(self, sub_mode: str = "social", max_results: int = 20) -> List[WebResult]:
         """
@@ -101,15 +135,41 @@ class WebSearchScraper:
         """
         domains = NEWS_DOMAINS if sub_mode == "news" else SOCIAL_DOMAINS
         site_filter = " OR ".join(f"site:{d}" for d in domains)
-        query = f'"{self.target_name}" ({site_filter})'
+        return self._search(f'"{self.target_name}" ({site_filter})',
+                            max_results, allowed_domains=domains)
 
-        results = []
-        try:
-            with DDGS() as ddgs:
-                search_results = ddgs.text(query, max_results=max_results)
-                results = self._process_results(search_results, allowed_domains=domains)
-        except Exception as e:
-            print(f"[-] Smart arama sırasında hata: {e}")
+    def _fetch(self, query: str, max_results: int):
+        with DDGS(timeout=self.timeout) as ddgs:
+            return ddgs.text(query, region=self.region, max_results=max_results)
+
+    def _search(self, query: str, max_results: int,
+                allowed_domains: Optional[Iterable[str]] = None) -> List[WebResult]:
+        """Geçici hatalarda (rate-limit, timeout, ağ) üstel bekleme ile yeniden dener."""
+        self.status = STATUS_OK
+        self.errors = []
+        raw = None
+        for attempt in range(1, self.retries + 1):
+            try:
+                raw = self._fetch(query, max_results)
+                break
+            except Exception as e:  # noqa: BLE001
+                msg = str(e) or e.__class__.__name__
+                if "no results" in msg.lower():
+                    raw = []  # arama çalıştı, sonuç yok: hata değil
+                    break
+                kind = ("rate-limit" if isinstance(e, RatelimitException)
+                        else "zaman aşımı" if isinstance(e, TimeoutException)
+                        else e.__class__.__name__)
+                self.errors.append(f"Deneme {attempt}/{self.retries} [{kind}]: {msg}")
+                if attempt < self.retries:
+                    _sleep(BACKOFF_BASE ** attempt)
+
+        if raw is None:
+            self.status = STATUS_ERROR
+            return []
+        results = self._process_results(raw, allowed_domains=allowed_domains)
+        if not results:
+            self.status = STATUS_EMPTY
         return results
 
     def _process_results(self, search_results,

@@ -45,6 +45,8 @@ class OSINTEngine:
             "target": self.target_name,
             "mode": full_label,
             "visibility_score": total_visibility_score,
+            "status": self.web_scraper.status,
+            "errors": list(self.web_scraper.errors),
             "total_records_found": len(web_results),
             "results": web_results
         }

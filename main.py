@@ -39,30 +39,10 @@ def print_banner():
     print(banner)
 
 def show_loading_status(target_name: str, mode: str):
-    """Profesyonel tarama ve yükleme adımları simülasyonu"""
-    steps = [
-        "Açık kaynak ağ istihbarat modülleri yükleniyor...",
-        "Arama motorları (DuckDuckGo / Bing / Yandex) hazırlanıyor...",
-        "Dork matrisleri oluşturuluyor...",
-        f"'{target_name}' için dijital ayak izi taranıyor...",
-        "Çapraz doğrulama ve skorlama motoru çalıştırılıyor...",
-        "Sonuçlar analiz ediliyor ve rapor derleniyor..."
-    ]
-
-    print(f"\n{COLOR_YELLOW}[*] Başlatılıyor: {mode.upper()} OSINT Modülü{COLOR_RESET}\n")
-
-    for i, step in enumerate(steps, 1):
-        sys.stdout.write(f"\r{COLOR_RED}[+] ({i}/{len(steps)}) {step}{COLOR_RESET}")
-        sys.stdout.flush()
-
-        for spinner in ["|", "/", "-", "\\"]:
-            sys.stdout.write(f" {COLOR_BOLD}{spinner}{COLOR_RESET}")
-            sys.stdout.flush()
-            time.sleep(0.12)
-            sys.stdout.write("\b")
-
-        print(f" {COLOR_GREEN}[200 OK]{COLOR_RESET}")
-    print()
+    """Gerçek durum bilgisi: yalnızca yapılacak işlemi bildirir (sahte ilerleme yok)."""
+    print(f"\n{COLOR_YELLOW}[*] Başlatılıyor: {mode.upper()} OSINT Modülü{COLOR_RESET}")
+    print(f"{COLOR_RED}[+] DuckDuckGo sorgulanıyor: '{target_name}' "
+          f"(hata olursa otomatik yeniden denenir)...{COLOR_RESET}\n")
 
 def show_menu():
     print(f"\n{COLOR_BOLD}[ ANA MENÜ ]{COLOR_RESET}")
@@ -98,6 +78,17 @@ def print_report(rapor: dict):
     print(f" Bulunan Toplam Kayıt   : {COLOR_YELLOW}{rapor['total_records_found']}{COLOR_RESET}")
     print(f"{COLOR_GRAY}{'-' * 60}{COLOR_RESET}")
 
+    if rapor.get("status") == "error":
+        print(f"\n{COLOR_RED}[!] ARAMA BAŞARISIZ: Sonuç alınamadı. Bu, 'kayıt yok' anlamına GELMEZ.{COLOR_RESET}")
+        for err in rapor.get("errors", []):
+            print(f"    {COLOR_GRAY}- {err}{COLOR_RESET}")
+        print(f"    {COLOR_GRAY}Ağ/proxy bağlantınızı kontrol edip tekrar deneyin "
+              f"(rate-limit için birkaç dakika bekleyin).{COLOR_RESET}")
+    elif rapor.get("errors"):
+        print(f"\n{COLOR_YELLOW}[!] Geçici hatalar yaşandı ama yeniden denemeyle sonuç alındı:{COLOR_RESET}")
+        for err in rapor["errors"]:
+            print(f"    {COLOR_GRAY}- {err}{COLOR_RESET}")
+
     if rapor["results"]:
         print(f"\n{COLOR_GREEN}[+] Tespit Edilen İzler ve Kaynaklar:{COLOR_RESET}\n")
         for idx, res in enumerate(rapor["results"], 1):
@@ -105,7 +96,7 @@ def print_report(rapor: dict):
             print(f"     {COLOR_GRAY}URL:{COLOR_RESET} {res.url}")
             print(f"     {COLOR_GRAY}Özet:{COLOR_RESET} {res.snippet}")
             print(f"     {COLOR_GRAY}Katkı Skoru:{COLOR_RESET} {COLOR_YELLOW}{res.score}{COLOR_RESET}\n")
-    else:
+    elif rapor.get("status") != "error":
         print(f"\n{COLOR_RED}[-] Aranan kriterlere uygun herhangi bir kayıt bulunamadı.{COLOR_RESET}")
 
 def handle_post_report_actions(rapor: dict):
@@ -130,6 +121,14 @@ def handle_post_report_actions(rapor: dict):
             print(f"\n{COLOR_RED}[-] Geçersiz seçim! Lütfen 1 veya 9 girin.{COLOR_RESET}")
 
 def main():
+    try:
+        _main_loop()
+    except (KeyboardInterrupt, EOFError):
+        print(f"\n\n{COLOR_RED}[*] Çıkış yapılıyor...{COLOR_RESET}\n")
+        sys.exit(0)
+
+
+def _main_loop():
     while True:
         print_banner()
         show_menu()
@@ -157,8 +156,13 @@ def main():
 
             show_loading_status(hedef, mode_label)
 
-            engine = OSINTEngine(hedef)
-            rapor = engine.run_investigation(mode=mode, sub_mode=sub_mode)
+            try:
+                engine = OSINTEngine(hedef)
+                rapor = engine.run_investigation(mode=mode, sub_mode=sub_mode)
+            except Exception as e:  # noqa: BLE001 - ana döngü çökmesin
+                print(f"\n{COLOR_RED}[-] Tarama sırasında beklenmeyen hata: {e}{COLOR_RESET}")
+                time.sleep(1.5)
+                continue
 
             print_report(rapor)
             handle_post_report_actions(rapor)
