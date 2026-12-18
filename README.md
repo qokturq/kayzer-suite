@@ -42,7 +42,43 @@ sonuçları kaynak türüne göre sınıflandırır ve raporlar.
 
 ---
 
-##  Kurulum
+##  İndirme ve Kullanım (Python gerektirmez)
+
+[Releases](https://github.com/qokturq/kayzer-suite/releases) sayfasından işletim sisteminize uygun dosyayı indirin:
+
+| Platform | Dosya |
+|---|---|
+| Windows (x64) | `KayzerSuite-windows-x64.exe` |
+| Linux (x64) | `KayzerSuite-linux-x64` |
+
+**Windows:** `.exe` dosyasına çift tıklayın veya terminalden çalıştırın. İmzasız
+olduğu için SmartScreen "Windows PC'nizi korudu" uyarısı verebilir: *Ek bilgi → Yine de çalıştır*.
+Türkçe karakterler için Windows Terminal önerilir.
+
+**Linux:**
+
+```bash
+chmod +x KayzerSuite-linux-x64
+./KayzerSuite-linux-x64
+```
+
+Raporlar (menüde `9`) çalıştırılabilir dosyanın yanındaki `reports/` klasörüne yazılır.
+Bütünlüğü `SHA256SUMS.txt` ile doğrulayabilirsiniz. Dosyalar internet bağlantısı gerektirir
+(arama motorlarına erişim).
+
+**Kendiniz derlemek için:**
+
+```bash
+pip install -r requirements-dev.txt
+python build.py        # çıktı: dist/KayzerSuite-<platform>-x64
+```
+
+Yeni sürüm yayınlamak için `v*` biçiminde bir etiket gönderin
+(`git tag v2.0.0 && git push origin v2.0.0`); GitHub Actions iki platformu da derleyip Release'e yükler.
+
+---
+
+##  Kurulum (kaynak koddan)
 
 ```bash
 # Repoyu klonlayın
@@ -122,6 +158,7 @@ kayzer-suite/
 ├── scrapers/
 │   └── web_search.py          # DuckDuckGo tabanlı arama ve sonuç işleme
 ├── tests/                    # pytest testleri
+├── build.py                  # PyInstaller ile tek dosya paketleme
 ├── requirements.txt
 └── README.md
 ```

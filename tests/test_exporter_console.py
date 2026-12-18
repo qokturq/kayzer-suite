@@ -49,3 +49,25 @@ def test_default_dir_is_project_reports(monkeypatch):
 
 def test_tr_upper_in_report():
     assert tr_upper("ismail") == "İSMAİL"
+
+
+def test_frozen_report_dir_is_next_to_executable(tmp_path, monkeypatch):
+    import sys
+    from core import exporter
+    monkeypatch.delenv("KAYZER_REPORT_DIR", raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "KayzerSuite-linux-x64"))
+    assert exporter._default_report_dir() == str(tmp_path / "reports")
+
+
+def test_build_artifact_names(monkeypatch):
+    import importlib, sys, types
+    sys.modules.setdefault("PyInstaller", types.ModuleType("PyInstaller"))
+    sys.modules.setdefault("PyInstaller.__main__", types.ModuleType("PyInstaller.__main__"))
+    build = importlib.import_module("build")
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr("platform.machine", lambda: "AMD64")
+    assert build.artifact_name() == "KayzerSuite-windows-x64"
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+    assert build.artifact_name() == "KayzerSuite-linux-x64"

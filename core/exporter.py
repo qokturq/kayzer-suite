@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import sys
 from datetime import datetime
 from dataclasses import asdict
 from pathlib import Path
@@ -20,6 +21,10 @@ def _default_report_dir() -> str:
     env = os.environ.get("KAYZER_REPORT_DIR")
     if env:
         return os.path.abspath(os.path.expanduser(env))
+    if getattr(sys, "frozen", False):
+        # PyInstaller onefile: __file__ geçici (kapanınca silinen) bir dizindir.
+        # Raporlar çalıştırılabilir dosyanın yanındaki reports/ klasörüne yazılır.
+        return str(Path(sys.executable).resolve().parent / "reports")
     return str(Path(__file__).resolve().parent.parent / "reports")
 
 
