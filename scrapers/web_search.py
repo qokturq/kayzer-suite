@@ -19,8 +19,15 @@ from core.textutil import (
 
 # Akıllı Keşif alt modları için site filtreleri
 SOCIAL_DOMAINS = [
-    "linkedin.com", "instagram.com", "github.com", "twitter.com", "x.com"
+    "linkedin.com", "instagram.com", "github.com", "twitter.com", "x.com",
+    "facebook.com", "youtube.com", "tiktok.com", "reddit.com", "medium.com",
 ]
+
+# site: sorgularında yalnızca site operatörünü destekleyen motorlar kullanılır.
+# (ddgs "auto" modu Wikipedia/Grokipedia/Mojeek'i de karıştırır; bunlar sonuç
+# kotasını alakasız sonuçlarla doldurup filtrede elenmesine yol açar.)
+SITE_BACKENDS = "duckduckgo,brave,startpage,yahoo"
+QUERY_PAUSE = 0.4  # sorgular arası bekleme (rate-limit'i azaltır)
 
 NEWS_DOMAINS = [
     "hurriyet.com.tr", "milliyet.com.tr", "sabah.com.tr", "sozcu.com.tr",
@@ -125,55 +132,83 @@ class WebSearchScraper:
         self.errors: List[str] = []
 
     def search_strict(self, max_results: int = 15) -> List[WebResult]:
-        return self._search(f'"{self.target_name}"', max_results)
+        return self._search([{"query": f'"{self.target_name}"', "kind": "text",
+                              "max_results": max_results}])
 
     def search_smart(self, sub_mode: str = "social", max_results: int = 20) -> List[WebResult]:
         """
         sub_mode:
-          - "social" : sosyal medya / platform siteleri (LinkedIn, Instagram, GitHub, X/Twitter)
-          - "news"   : haber siteleri
+          - "social" : her platform için AYRI `site:` sorgusu
+          - "news"   : ddgs haber araması (tüm kaynaklar) + bilinen haber siteleri için ayrı sorgular
         """
-        domains = NEWS_DOMAINS if sub_mode == "news" else SOCIAL_DOMAINS
-        site_filter = " OR ".join(f"site:{d}" for d in domains)
-        return self._search(f'"{self.target_name}" ({site_filter})',
-                            max_results, allowed_domains=domains)
+        name = f'"{self.target_name}"'
+        per_query = max(10, max_results)
+        specs = []
+        if sub_mode == "news":
+            specs.append({"query": name, "kind": "news", "max_results": per_query})
+            domains = NEWS_DOMAINS
+        else:
+            domains = SOCIAL_DOMAINS
+        for d in domains:
+            specs.append({"query": f"{name} site:{d}", "kind": "text",
+                          "max_results": 10, "allowed": [d],
+                          "backend": SITE_BACKENDS})
+        return self._search(specs)
 
-    def _fetch(self, query: str, max_results: int):
+    def _fetch(self, query: str, max_results: int, kind: str = "text",
+               backend: Optional[str] = None):
         with DDGS(timeout=self.timeout) as ddgs:
-            return ddgs.text(query, region=self.region, max_results=max_results)
+            if kind == "news":
+                return ddgs.news(query, region=self.region, max_results=max_results)
+            kwargs = {"backend": backend} if backend else {}
+            return ddgs.text(query, region=self.region, max_results=max_results, **kwargs)
 
-    def _search(self, query: str, max_results: int,
-                allowed_domains: Optional[Iterable[str]] = None) -> List[WebResult]:
-        """Geçici hatalarda (rate-limit, timeout, ağ) üstel bekleme ile yeniden dener."""
-        self.status = STATUS_OK
-        self.errors = []
-        raw = None
+    def _run_one(self, spec: dict, label: str):
+        """Tek sorgu: geçici hatalarda üstel bekleme ile yeniden dener.
+        Başarılıysa ham sonuç listesi, başarısızsa None döner."""
         for attempt in range(1, self.retries + 1):
             try:
-                raw = self._fetch(query, max_results)
-                break
+                return self._fetch(spec["query"], spec["max_results"],
+                                   spec.get("kind", "text"), spec.get("backend")) or []
             except Exception as e:  # noqa: BLE001
                 msg = str(e) or e.__class__.__name__
                 if "no results" in msg.lower():
-                    raw = []  # arama çalıştı, sonuç yok: hata değil
-                    break
+                    return []  # arama çalıştı, sonuç yok: hata değil
                 kind = ("rate-limit" if isinstance(e, RatelimitException)
                         else "zaman aşımı" if isinstance(e, TimeoutException)
                         else e.__class__.__name__)
-                self.errors.append(f"Deneme {attempt}/{self.retries} [{kind}]: {msg}")
+                self.errors.append(f"{label} deneme {attempt}/{self.retries} [{kind}]: {msg[:200]}")
                 if attempt < self.retries:
                     _sleep(BACKOFF_BASE ** attempt)
+        return None
 
-        if raw is None:
+    def _search(self, specs: List[dict]) -> List[WebResult]:
+        self.status = STATUS_OK
+        self.errors = []
+        results: List[WebResult] = []
+        seen: set = set()
+        succeeded = 0
+        for i, spec in enumerate(specs):
+            if i:
+                _sleep(QUERY_PAUSE)
+            label = spec["query"].split(" site:")[-1] if "site:" in spec["query"] else spec.get("kind", "text")
+            raw = self._run_one(spec, label)
+            if raw is None:
+                continue
+            succeeded += 1
+            results.extend(self._process_results(
+                raw, allowed_domains=spec.get("allowed"), seen=seen,
+                kind=spec.get("kind", "text")))
+        if succeeded == 0:
             self.status = STATUS_ERROR
             return []
-        results = self._process_results(raw, allowed_domains=allowed_domains)
         if not results:
             self.status = STATUS_EMPTY
         return results
 
     def _process_results(self, search_results,
-                         allowed_domains: Optional[Iterable[str]] = None) -> List[WebResult]:
+                         allowed_domains: Optional[Iterable[str]] = None,
+                         seen: Optional[set] = None, kind: str = "text") -> List[WebResult]:
         processed: List[WebResult] = []
         if not search_results:
             return processed
@@ -183,7 +218,7 @@ class WebSearchScraper:
         if not target_words:
             return processed
         allowed = list(allowed_domains) if allowed_domains else None
-        seen = set()
+        seen = seen if seen is not None else set()
 
         for r in search_results:
             if not isinstance(r, dict):
@@ -219,6 +254,8 @@ class WebSearchScraper:
             match_type = MATCH_PHRASE if f" {phrase} " in f" {text_only} " else MATCH_WORDS
 
             source_type, weight = classify_url(url, title)
+            if kind == "news" and source_type == "Web Sitesi":
+                source_type, weight = "Haber (Diğer)", 0.25
             seen.add(key)
             processed.append(WebResult(
                 title=title,
