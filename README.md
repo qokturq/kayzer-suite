@@ -4,7 +4,7 @@
 
 
 
-![Python](https://img.shields.io/badge/Python-3.9%2B-blue?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 ![Status](https://img.shields.io/badge/Status-Active-success)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
@@ -37,7 +37,7 @@ sonuçları kaynak türüne göre sınıflandırır ve raporlar.
 -  **Haber Siteleri**: Ulusal haber kaynakları (Hürriyet, Milliyet, NTV, vb.)
 -  **Dijital Ayak İzi Skoru** — Kaynak türüne göre ağırlıklandırılmış otomatik skorlama
 -  **Akıllı filtreleme** — Türkçe karakter normalizasyonu ile alakasız sonuçların elenmesi
--  **JSON Export** — Tek tuşla (rapor ekranında `9`) sonuçları dışa aktarma (varsayılan: Masaüstü)
+-  **JSON Export** — Tek tuşla (rapor ekranında `9`) sonuçları dışa aktarma (varsayılan: `reports/` klasörü)
 -  **Renkli terminal arayüzü** — Okunabilir, adım adım ilerleyen CLI deneyimi
 
 ---
@@ -56,7 +56,30 @@ pip install -r requirements.txt
 python main.py
 ```
 
-**Gereksinimler:** Python 3.9 veya üzeri.
+**Gereksinimler:** Python 3.10 veya üzeri (`ddgs` paketinin gereği).
+
+Önerilen kurulum (sanal ortam):
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+Windows'ta Türkçe karakterler bozuk görünürse Windows Terminal kullanın veya
+`chcp 65001` çalıştırın. Renkleri kapatmak için `NO_COLOR=1` ayarlayın.
+
+**Ortam değişkenleri (isteğe bağlı):**
+
+| Değişken | Varsayılan | Açıklama |
+|---|---|---|
+| `KAYZER_REPORT_DIR` | `<proje>/reports` | JSON raporların yazılacağı klasör |
+| `KAYZER_REGION` | `tr-tr` | DuckDuckGo bölge ayarı (sonuçların tutarlılığı için sabit) |
+| `KAYZER_TIMEOUT` | `15` | İstek zaman aşımı (sn) |
+| `KAYZER_RETRIES` | `3` | Geçici hatalarda deneme sayısı |
+| `DDGS_PROXY` | - | Gerekirse proxy (ddgs tarafından okunur) |
+
+**Testler:** `pip install -r requirements-dev.txt && python -m pytest`
 
 ---
 
@@ -82,7 +105,7 @@ Programı başlattıktan sonra ana menüden bir tarama modu seçin:
 
 Tarama tamamlandığında rapor ekranında:
 - `1` → Ana menüye dön
-- `9` → Sonuçları JSON olarak dışa aktar (varsayılan konum: Masaüstü)
+- `9` → Sonuçları JSON olarak dışa aktar (varsayılan konum: `reports/`)
 
 ---
 
@@ -94,9 +117,11 @@ kayzer-suite/
 ├── core/
 │   ├── engine.py             # Tarama modlarını yöneten ana motor
 │   ├── scorer.py              # Görünürlük skoru hesaplama mantığı
+│   ├── textutil.py            # Türkçe normalizasyon, URL/girdi yardımcıları
 │   └── exporter.py            # JSON export işlemleri
 ├── scrapers/
 │   └── web_search.py          # DuckDuckGo tabanlı arama ve sonuç işleme
+├── tests/                    # pytest testleri
 ├── requirements.txt
 └── README.md
 ```
@@ -116,7 +141,14 @@ Her sonuç, bulunduğu kaynak türüne göre bir ağırlık puanı alır:
 | Sosyal Medya           | 0.25    |
 | Genel Web Sitesi        | 0.15    |
 
-Toplam **Dijital Ayak İzi Skoru**, bulunan tüm sonuçların ağırlıklarının toplamıdır.
+Hedefin **tüm kelimeleri** (tam kelime olarak) başlık, özet veya URL yolunda
+geçmeyen sonuçlar elenir. Tam ifade eşleşmesi tam ağırlık, yalnızca kelime
+eşleşmesi %70 ağırlık alır. Profil olmayan sayfalar (ör. LinkedIn iş ilanı,
+GitHub repo) düşük ağırlıkla sınıflanır. Aynı türdeki her ek sonuç %15 azalan
+katkı verir ve toplam skor **10.0** ile sınırlıdır.
+
+Arama başarısız olursa (rate-limit, ağ hatası) rapor `status: error` ile
+işaretlenir; bu durum "kayıt bulunamadı" ile karıştırılmaz.
 
 ---
 

@@ -1,6 +1,7 @@
 import sys
 import time
 import os
+from core import __version__
 from core.engine import OSINTEngine
 from core.exporter import export_report_json
 from core.textutil import validate_target, tr_upper, strip_control
@@ -59,7 +60,7 @@ def print_banner():
 ▀▀▀   ▀▀▀ ▀▀▀  ▀▀ ▀▀▀▀▀▀▀    ▀▀▀▀▀▀    ▀        ▀▌  █▀
                                                           
                                                            
-             S U I T E  v1.2 {COLOR_GRAY}(OSINT Framework){COLOR_RESET}
+             S U I T E  v{__version__} {COLOR_GRAY}(OSINT Framework){COLOR_RESET}
 {COLOR_GRAY}------------------------------------------------------------{COLOR_RESET}"""
     print(banner)
 
