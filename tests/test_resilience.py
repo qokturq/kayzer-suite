@@ -114,3 +114,8 @@ def test_partial_failure_keeps_results(monkeypatch):
     s = WebSearchScraper("Ahmet Yılmaz", retries=1)
     res = s.search_smart("social")
     assert len(res) == 1 and s.status == STATUS_OK and s.errors
+
+
+def test_selftest_passes():
+    import main
+    assert main.selftest() == 0

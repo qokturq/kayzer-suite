@@ -146,7 +146,37 @@ def handle_post_report_actions(rapor: dict):
         else:
             print(f"\n{COLOR_RED}[-] Geçersiz seçim! Lütfen 1 veya 9 girin.{COLOR_RESET}")
 
+def selftest() -> int:
+    """Paketlenmiş sürümde bağımlılıkların (ddgs/primp/lxml/certifi) yüklenebildiğini
+    ve CA sertifika yolunun var olduğunu doğrular. Ağ erişimi gerektirmez."""
+    import importlib
+    failed = []
+    for mod in ("ddgs", "ddgs.exceptions", "primp", "lxml.etree", "certifi"):
+        try:
+            importlib.import_module(mod)
+        except Exception as e:  # noqa: BLE001
+            failed.append(f"{mod}: {e.__class__.__name__}: {e}")
+    try:
+        import certifi
+        if not os.path.exists(certifi.where()):
+            failed.append(f"certifi CA dosyası yok: {certifi.where()}")
+        from ddgs import DDGS
+        DDGS(timeout=5).__enter__().__exit__(None, None, None)
+    except Exception as e:  # noqa: BLE001
+        failed.append(f"DDGS başlatılamadı: {e.__class__.__name__}: {e}")
+    frozen = bool(getattr(sys, "frozen", False))
+    if failed:
+        print(f"SELFTEST FAIL (frozen={frozen})")
+        for f in failed:
+            print(f" - {f}")
+        return 1
+    print(f"SELFTEST OK (frozen={frozen}, v{__version__})")
+    return 0
+
+
 def main():
+    if "--selftest" in sys.argv[1:]:
+        sys.exit(selftest())
     try:
         _main_loop()
     except (KeyboardInterrupt, EOFError):

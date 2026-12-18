@@ -35,7 +35,9 @@ jobs:
         run: python build.py
       - name: Duman testi (çalıştırılabilir dosya açılıp çıkabiliyor mu)
         shell: bash
-        run: echo 4 | ./dist/${{ matrix.asset }}
+        run: |
+          ./dist/${{ matrix.asset }} --selftest
+          echo 4 | ./dist/${{ matrix.asset }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
