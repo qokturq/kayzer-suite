@@ -14,6 +14,13 @@ def _setup_console():
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError, OSError):
             pass
+    # Pipe/yönlendirilmiş girdi (echo ... | exe) Windows'ta cp1252 çözülür ve
+    # Türkçe hedef adı bozulur (GÃ¶ktÃ¼rk). Gerçek konsola dokunmadan UTF-8 yap.
+    try:
+        if not sys.stdin.isatty():
+            sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
     if os.environ.get("NO_COLOR") or not sys.stdout.isatty():
         return False
     if os.name == "nt":
